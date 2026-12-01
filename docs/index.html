@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>21 Questions</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><b>21 Questions</b><span>the free guessing game</span></header>
+<main>
+  <h1>21 Questions</h1>
+  <div class="tag"><i>From 21 Questions, the free guessing game</i></div>
+  <div class="mut err" id="status"></div>
+
+  <section id="v-start"><p>Think of an object, animal, place or person. This page will try to work out what it is by asking yes/no questions.</p><button class="p" id="go">Start</button></section>
+
+  <section id="v-q" hidden>
+    <h2 id="qnum"></h2>
+    <div class="infobox" id="top"></div>
+    <div class="q" id="qtext"></div>
+    <button class="p" data-a="1">Yes</button><button data-a="0.75">Probably</button><button data-a="0.5">Don't know</button><button data-a="0.25">Probably not</button><button data-a="0">No</button>
+    <p><a href="#" id="undo">&larr; Undo last answer</a></p>
+  </section>
+
+  <section id="v-guess" hidden>
+    <h2>Is this your answer?</h2>
+    <div class="q" id="gtext"></div>
+    <button class="p" id="gyes">Yes, correct</button><button id="gno">No</button>
+  </section>
+
+  <section id="v-teach" hidden>
+    <h2>Add your answer</h2>
+    <p>I couldn't guess it. What were you thinking of?</p>
+    <form id="tf">
+      <label for="tname">Name</label>
+      <input id="tname" placeholder="e.g. A bicycle" maxlength="80" required>
+      <label for="tq">A yes/no question that tells it apart (optional)</label>
+      <input id="tq" placeholder="e.g. Does it have wheels?" maxlength="80">
+      <label for="tyes">Answer to that question for your thing</label>
+      <select id="tyes"><option value="1">Yes</option><option value="0">No</option></select>
+      <button class="p">Submit</button>
+    </form>
+    <p class="mut">New submissions are reviewed before they appear in the game.</p>
+  </section>
+
+  <section id="v-end" hidden><h2>Thanks</h2><p id="endtext"></p><button class="p" id="again">Play again</button></section>
+</main>
+
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const views = ['start', 'q', 'guess', 'teach', 'end'];
+let answers = {}, order = [], rejected = [], cur = null, guess = null;
+
+const show = v => views.forEach(x => $('v-' + x).hidden = x !== v);
+const say = t => $('status').textContent = t;
+
+async function api(path, data) {
+  const r = await fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+
+function infobox(top) {                                   // textContent only: names are user-submitted
+  const t = document.createElement('table'), c = t.createCaption();
+  c.textContent = 'Leading candidates';
+  top.forEach(x => { const r = t.insertRow(); r.insertCell().textContent = x.name; r.insertCell().textContent = Math.round(x.p * 100) + '%'; });
+  $('top').replaceChildren(t);
+}
+
+async function step() {
+  say('Thinking…');
+  try {
+    const r = await api('/api/next', { answers, rejected });
+    say('');
+    if (!r.done) {
+      cur = r.question;
+      $('qnum').textContent = 'Question ' + (order.length + 1);
+      $('qtext').textContent = r.question.text;
+      infobox(r.top);
+      $('undo').hidden = !order.length;
+      return show('q');
+    }
+    guess = r.guess;
+    if (!guess) return teach();
+    $('gtext').textContent = `Are you thinking of ${guess.name}? (${Math.round(guess.p * 100)}% confidence)`;
+    show('guess');
+  } catch (e) {
+    say('Server problem: ' + e.message); show('start');
+  }
+}
+
+function teach() {
+  const wrong = rejected.length ? rejected[rejected.length - 1] : (guess && guess.id);
+  $('tf').dataset.wrong = wrong ?? '';
+  show('teach');
+}
+
+function end(msg) { $('endtext').textContent = msg; show('end'); }
+
+function start() { answers = {}; order = []; rejected = []; guess = null; step(); }
+
+$('go').onclick = $('again').onclick = start;
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+  answers[cur.id] = parseFloat(b.dataset.a); order.push(cur.id); step();
+});
+$('undo').onclick = ev => { ev.preventDefault(); delete answers[order.pop()]; step(); };
+$('gyes').onclick = async () => {
+  try { await api('/api/learn', { answers, object_id: guess.id }); end('Got it. I learned from that game.'); }
+  catch (e) { end('Got it! (could not save: ' + e.message + ')'); }
+};
+$('gno').onclick = () => { rejected.push(guess.id); step(); };
+$('tf').onsubmit = async ev => {
+  ev.preventDefault();
+  const wrong = $('tf').dataset.wrong;
+  try {
+    await api('/api/teach', {
+      answers, name: $('tname').value, question: $('tq').value,
+      new_yes: $('tq').value.trim() ? $('tyes').value === '1' : null,
+      wrong_id: wrong ? Number(wrong) : null,
+    });
+    $('tf').reset(); end('Submitted. It will appear in the game once it has been reviewed.');
+  } catch (e) { say('Could not save: ' + e.message); }
+};
+</script>
+</body>
+</html>

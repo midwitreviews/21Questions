@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>21 Questions admin</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><b>21 Questions</b><span>review queue</span></header>
+<main>
+  <h1>Pending submissions</h1>
+  <form id="login"><label for="tok">Admin token</label><input id="tok" type="password" autocomplete="off" required style="max-width:340px"><br><button class="p">Load queue</button></form>
+  <div class="mut err" id="msg"></div>
+  <div id="list"></div>
+</main>
+<script src="config.js"></script>
+<script>
+let token = '';                                   // memory only: gone when the tab closes
+const $ = id => document.getElementById(id);
+
+async function call(method, path, data) {
+  const r = await fetch(API + path, {
+    method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: data ? JSON.stringify(data) : undefined });
+  if (!r.ok) throw new Error(r.status === 403 ? 'wrong token' : (await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+
+function row(kind, item, title, detail) {
+  const div = document.createElement('div'); div.className = 'item';
+  const k = document.createElement('div'); k.className = 'kind'; k.textContent = kind;
+  const h = document.createElement('div'); h.className = 't'; h.textContent = title;   // textContent: submissions are untrusted
+  const d = document.createElement('div'); d.className = 'mut'; d.textContent = detail;
+  const mk = (label, action, cls) => {
+    const b = document.createElement('button'); b.textContent = label; b.className = cls;
+    b.onclick = async () => { try { await call('POST', '/api/admin/' + action, { kind, id: item.id }); load(); } catch (e) { $('msg').textContent = e.message; } };
+    return b;
+  };
+  div.append(k, h, d, mk('Approve', 'approve', 'p'), mk('Reject', 'reject', 'd'));
+  return div;
+}
+
+async function load() {
+  $('msg').textContent = 'Loading…';
+  try {
+    const r = await call('GET', '/api/admin/pending');
+    $('list').replaceChildren(
+      ...r.objects.map(o => row('object', o, o.name, '')),
+      ...r.questions.map(q => row('question', q, q.text, q.answers.join(' · ') || 'no answers recorded')));
+    $('msg').textContent = r.objects.length + r.questions.length ? '' : 'Nothing waiting.';
+  } catch (e) { $('msg').textContent = e.message; }
+}
+$('login').onsubmit = ev => { ev.preventDefault(); token = $('tok').value; $('tok').value = ''; load(); };
+</script>
+</body>
+</html>
