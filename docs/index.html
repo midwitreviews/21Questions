@@ -19,14 +19,14 @@
     <h2 id="qnum"></h2>
     <div class="infobox" id="top"></div>
     <div class="q" id="qtext"></div>
-    <button class="p" data-a="1">Yes</button><button data-a="0.75">Probably</button><button data-a="0.5">Don't know</button><button data-a="0.25">Probably not</button><button data-a="0">No</button>
+    <button data-a="1">Yes</button><button data-a="0.75">Probably</button><button data-a="0.5">Don't know</button><button data-a="0.25">Probably not</button><button data-a="0">No</button>
     <p><a href="#" id="undo">&larr; Undo last answer</a></p>
   </section>
 
   <section id="v-guess" hidden>
     <h2>Is this your answer?</h2>
     <div class="q" id="gtext"></div>
-    <button class="p" id="gyes">Yes, correct</button><button id="gno">No</button>
+    <button id="gyes">Yes, correct</button><button id="gno">No</button>
   </section>
 
   <section id="v-teach" hidden>
@@ -110,7 +110,8 @@ $('gyes').onclick = async () => {
   try { await api('/api/learn', { answers, object_id: guess.id }); end('Got it. I learned from that game.'); }
   catch (e) { end('Got it! (could not save: ' + e.message + ')'); }
 };
-$('gno').onclick = () => { rejected.push(guess.id); step(); };
+const MAX_GUESSES = 3;                                    // after this many wrong guesses, ask the player to teach us
+$('gno').onclick = () => { rejected.push(guess.id); rejected.length >= MAX_GUESSES ? teach() : step(); };
 $('tf').onsubmit = async ev => {
   ev.preventDefault();
   const wrong = $('tf').dataset.wrong;

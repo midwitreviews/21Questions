@@ -8,51 +8,80 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>21 Questions</b><span>review queue</span></header>
+<header><b>21 Questions</b><span>admin</span></header>
 <main>
-  <h1>Pending submissions</h1>
-  <form id="login"><label for="tok">Admin token</label><input id="tok" type="password" autocomplete="off" required style="max-width:340px"><br><button class="p">Load queue</button></form>
+  <h1>Admin</h1>
+  <form id="login"><label for="tok">Admin token</label><input id="tok" type="password" autocomplete="off" required style="max-width:340px"><br><button class="p">Sign in</button></form>
   <div class="mut err" id="msg"></div>
-  <div id="list"></div>
+  <div id="app" hidden>
+    <div class="tabs" id="tabs"></div>
+    <input id="filter" placeholder="Filter…" style="max-width:340px">
+    <div id="list"></div>
+  </div>
 </main>
 <script src="config.js"></script>
 <script>
-let token = '';                                   // memory only: gone when the tab closes
+let token = '', tab = 'pending', data = null;      // token lives in memory only: gone when the tab closes
 const $ = id => document.getElementById(id);
+const pct = x => Math.round(x * 100) + '%';
 
-async function call(method, path, data) {
+async function call(method, path, body) {
   const r = await fetch(API + path, {
     method, headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: data ? JSON.stringify(data) : undefined });
+    body: body ? JSON.stringify(body) : undefined });
   if (!r.ok) throw new Error(r.status === 403 ? 'wrong token' : (await r.json().catch(() => ({}))).error || r.status);
   return r.json();
 }
 
-function row(kind, item, title, detail) {
+// Everything below uses textContent: submissions are untrusted.
+function card(kind, item, title, detail, buttons) {
   const div = document.createElement('div'); div.className = 'item';
   const k = document.createElement('div'); k.className = 'kind'; k.textContent = kind;
-  const h = document.createElement('div'); h.className = 't'; h.textContent = title;   // textContent: submissions are untrusted
-  const d = document.createElement('div'); d.className = 'mut'; d.textContent = detail;
-  const mk = (label, action, cls) => {
+  const h = document.createElement('div'); h.className = 't'; h.textContent = title;
+  div.append(k, h);
+  if (detail) { const d = document.createElement('div'); d.className = 'mut'; d.textContent = detail; div.append(d); }
+  for (const [label, action, cls] of buttons) {
     const b = document.createElement('button'); b.textContent = label; b.className = cls;
-    b.onclick = async () => { try { await call('POST', '/api/admin/' + action, { kind, id: item.id }); load(); } catch (e) { $('msg').textContent = e.message; } };
-    return b;
-  };
-  div.append(k, h, d, mk('Approve', 'approve', 'p'), mk('Reject', 'reject', 'd'));
+    b.onclick = async () => {
+      if (action === 'delete' && !confirm(`Delete ${kind} "${title}" permanently?`)) return;
+      try { await call('POST', '/api/admin/' + action, { kind, id: item.id }); load(); } catch (e) { $('msg').textContent = e.message; }
+    };
+    div.append(b);
+  }
   return div;
+}
+
+function render() {
+  const { p, b } = data, f = $('filter').value.toLowerCase(), has = t => t.toLowerCase().includes(f);
+  const pend = p.objects.length + p.questions.length;
+  $('tabs').replaceChildren(...[['pending', `Pending (${pend})`], ['objects', `Objects (${b.objects.length})`], ['questions', `Questions (${b.questions.length})`]].map(([id, label]) => {
+    const t = document.createElement('button'); t.textContent = label; t.className = id === tab ? 'on' : '';
+    t.onclick = () => { tab = id; render(); }; return t; }));
+  let items;
+  if (tab === 'pending') {
+    items = [...p.objects.filter(o => has(o.name)).map(o => card('object', o, o.name, '', [['Approve', 'approve', 'p'], ['Reject', 'reject', 'd']])),
+             ...p.questions.filter(q => has(q.text)).map(q => card('question', q, q.text, q.answers.join(' · ') || 'no answers recorded', [['Approve', 'approve', 'p'], ['Reject', 'reject', 'd']]))];
+  } else if (tab === 'objects') {
+    items = b.objects.filter(o => has(o.name)).map(o => card('object', o, o.name,
+      o.best ? `Most distinguishing: “${o.best.text}” — ${pct(o.best.p)} yes for this, ${pct(o.best.others)} for the others`
+             : 'No distinguishing question yet (not enough data)', [['Delete', 'delete', 'd']]));
+  } else {
+    items = b.questions.filter(q => has(q.text)).map(q => card('question', q, q.text,
+      `yes for ${q.yes} · no for ${q.no} · unknown for ${q.unknown}`, [['Delete', 'delete', 'd']]));
+  }
+  $('list').replaceChildren(...items);
+  if (!items.length) { const e = document.createElement('p'); e.className = 'mut'; e.textContent = 'Nothing here.'; $('list').append(e); }
 }
 
 async function load() {
   $('msg').textContent = 'Loading…';
   try {
-    const r = await call('GET', '/api/admin/pending');
-    $('list').replaceChildren(
-      ...r.objects.map(o => row('object', o, o.name, '')),
-      ...r.questions.map(q => row('question', q, q.text, q.answers.join(' · ') || 'no answers recorded')));
-    $('msg').textContent = r.objects.length + r.questions.length ? '' : 'Nothing waiting.';
+    const [p, b] = await Promise.all([call('GET', '/api/admin/pending'), call('GET', '/api/admin/browse')]);
+    data = { p, b }; $('msg').textContent = ''; $('login').hidden = true; $('app').hidden = false; render();
   } catch (e) { $('msg').textContent = e.message; }
 }
 $('login').onsubmit = ev => { ev.preventDefault(); token = $('tok').value; $('tok').value = ''; load(); };
+$('filter').oninput = () => data && render();
 </script>
 </body>
 </html>

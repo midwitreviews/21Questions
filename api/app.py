@@ -223,19 +223,43 @@ def admin_pending():
     return jsonify(objects=objects, questions=questions)
 
 
+@app.get('/api/admin/browse')
+def admin_browse():
+    """Approved items. For each object: the question where its answer differs most from the other objects'."""
+    if (r := deny()):
+        return r
+    objs, qs, _, _, P = load()
+    O = len(objs)
+    known = np.abs(P - 0.5) > 1e-9                    # cells that have actual data
+    others = (P.sum(axis=0) - P) / (O - 1) if O > 1 else np.full_like(P, 0.5)   # mean of the other objects
+    score = np.where(known, np.abs(P - others), -1.0)
+    objects = []
+    for i, o in enumerate(objs):
+        j = int(score[i].argmax()) if len(qs) else -1
+        best = None
+        if j >= 0 and score[i, j] > 0.05:
+            best = {'text': qs[j]['text'], 'p': round(float(P[i, j]), 2), 'others': round(float(others[i, j]), 2)}
+        objects.append({'id': o['id'], 'name': o['name'], 'best': best})
+    questions = [{'id': q['id'], 'text': q['text'],
+                  'yes': int((P[:, j] > 0.5 + 1e-9).sum()), 'no': int((P[:, j] < 0.5 - 1e-9).sum()),
+                  'unknown': int((~known[:, j]).sum())} for j, q in enumerate(qs)]
+    return jsonify(objects=objects, questions=questions)
+
+
 @app.post('/api/admin/<action>')
 def admin_decide(action):
     if (r := deny()):
         return r
     b = body()
-    if action not in ('approve', 'reject') or b.get('kind') not in ('object', 'question'):
+    if action not in ('approve', 'reject', 'delete') or b.get('kind') not in ('object', 'question'):
         raise ValueError
     table, col = ('objects', 'o') if b['kind'] == 'object' else ('questions', 'q')
     i, d = int(b['id']), db()
     if action == 'approve':
         d.execute(f'update {table} set approved = 1 where id = ?', (i,))
     else:
-        d.execute(f'delete from {table} where id = ? and approved = 0', (i,))
+        # 'reject' only removes pending items; 'delete' removes anything, approved or not
+        d.execute(f'delete from {table} where id = ?' + (' and approved = 0' if action == 'reject' else ''), (i,))
         d.execute(f'delete from cells where {col} = ? and not exists (select 1 from {table} where id = ?)', (i, i))
     d.commit()
     return jsonify(ok=True, pending=pending_count())
