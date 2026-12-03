@@ -99,18 +99,44 @@ def answers_of(b):
     return out
 
 
+_cache = {}
+
+
+def index_map(ids):
+    """id -> position lookup array (-1 for ids that are not present)."""
+    m = np.full(max(ids, default=0) + 1, -1)
+    for pos, x in enumerate(ids):
+        m[x] = pos
+    return m
+
+
 def load():
+    """(objects, questions, id->row, id->col, P). Cached until the database file changes."""
     d = db()
+    st = os.stat(DB_PATH)
+    key = (st.st_mtime_ns, st.st_size)
+    if _cache.get('key') == key:
+        return _cache['val']
     objs = d.execute('select id, name from objects where approved = 1 order by id').fetchall()
     qs = d.execute('select id, text from questions where approved = 1 order by id').fetchall()
     oi = {r['id']: i for i, r in enumerate(objs)}
     qi = {r['id']: i for i, r in enumerate(qs)}
     yes, no = np.zeros((len(objs), len(qs))), np.zeros((len(objs), len(qs)))
-    for r in d.execute('select o, q, yes, no from cells'):
-        if r['o'] not in oi or r['q'] not in qi:    # involves a pending (unapproved) item
-            continue
-        yes[oi[r['o']], qi[r['q']]], no[oi[r['o']], qi[r['q']]] = r['yes'], r['no']
-    return objs, qs, oi, qi, engine.probs(yes, no)
+    cur = d.cursor()
+    cur.row_factory = None                           # plain tuples: much faster for tens of thousands of rows
+    raw = cur.execute('select o, q, yes, no from cells').fetchall()
+    if raw and len(objs) and len(qs):
+        a = np.array(raw, dtype=float)
+        om, qm = index_map(list(oi)), index_map(list(qi))
+        o, q = a[:, 0].astype(int), a[:, 1].astype(int)
+        ok = (o < len(om)) & (q < len(qm))           # drop cells of pending / deleted items
+        o, q, a = o[ok], q[ok], a[ok]
+        oo, qq = om[o], qm[q]
+        ok = (oo >= 0) & (qq >= 0)
+        yes[oo[ok], qq[ok]], no[oo[ok], qq[ok]] = a[ok, 2], a[ok, 3]
+    val = (objs, qs, oi, qi, engine.probs(yes, no))
+    _cache['key'], _cache['val'] = key, val
+    return val
 
 
 def add_counts(o, q, yes, no):

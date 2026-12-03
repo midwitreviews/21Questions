@@ -65,7 +65,7 @@ async function api(path, data) {
 function infobox(top) {                                   // textContent only: names are user-submitted
   const t = document.createElement('table'), c = t.createCaption();
   c.textContent = 'Leading candidates';
-  top.forEach(x => { const r = t.insertRow(); r.insertCell().textContent = x.name; r.insertCell().textContent = Math.round(x.p * 100) + '%'; });
+  top.forEach(x => { const r = t.insertRow(); r.insertCell().textContent = x.name; r.insertCell().textContent = x.p < 0.01 ? '<1%' : Math.round(x.p * 100) + '%'; });
   $('top').replaceChildren(t);
 }
 
